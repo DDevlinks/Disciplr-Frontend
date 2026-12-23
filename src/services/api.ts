@@ -886,3 +886,61 @@ export async function apiStats(creator?: string): Promise<ApiStats> {
   }
   return parsed.value;
 }
+
+function getRetryAfterSeconds(res: Response): number | null {
+  const header = res.headers.get('retry-after');
+  if (!header) return null;
+  const n = Number(header);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const date = Date.parse(header);
+  if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  return null;
+}
+
+export class PrivacyApiError extends ApiError {
+  retryAfterSeconds: number | null;
+  constructor(message: string, status: number, retryAfterSeconds: number | null = null) {
+    super(message, status);
+    this.name = 'PrivacyApiError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function privacyRequest(path: string, init: RequestInit & { creator?: string } = {}): Promise<Response> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError('API not configured', 0);
+  const { creator, headers, ...rest } = init;
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...rest,
+    headers: {
+      'content-type': 'application/json',
+      ...(creator ? { 'X-Disciplr-Wallet-Address': creator } : {}),
+      ...(headers ?? {}),
+    },
+  });
+  if (res.status === 429) {
+    const retryAfterSeconds = getRetryAfterSeconds(res);
+    throw new PrivacyApiError(`HTTP 429`, 429, retryAfterSeconds);
+  }
+  if (!res.ok) {
+    const rawBody: unknown = await res.json().catch(() => ({}));
+    const body = isRecord(rawBody) ? (rawBody as { error?: unknown }) : {};
+    const serverError = typeof body.error === 'string' ? body.error : undefined;
+    throw new ApiError(serverError || `HTTP ${res.status}`, res.status);
+  }
+  return res;
+}
+
+export async function apiExportMyData(creator: string): Promise<unknown> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  const endpoint = `/api/privacy/export?creator=${encodeURIComponent(creator)}`;
+  const res = await privacyRequest(endpoint, { method: 'GET', creator });
+  const raw = await res.json().catch(() => null);
+  if (isRecord(raw) && 'data' in raw) return (raw as { data: unknown }).data;
+  return raw;
+}
+
+export async function apiDeleteAccount(creator?: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  await privacyRequest('/api/privacy/account', { method: 'DELETE', creator });
+}

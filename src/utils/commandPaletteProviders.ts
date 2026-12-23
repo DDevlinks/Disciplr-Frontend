@@ -91,6 +91,14 @@ const NAVIGATION_COMMANDS: PaletteItem[] = [
     group: "Navigation",
     keywords: ["documentation", "guide", "api"],
   },
+  {
+    id: "action-privacy",
+    label: "Privacy & Data",
+    description: "Download your data or delete your account",
+    to: "/settings/privacy",
+    group: "Navigation",
+    keywords: ["privacy", "settings", "export", "delete", "account", "data"],
+  },
 ];
 
 export function getNavigationCommands(): PaletteItem[] {
